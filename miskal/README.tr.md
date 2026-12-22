@@ -11,6 +11,8 @@ Ad, altın ve inci tartmakta kullanılan eski ağırlık birimi *miskal*'dan gel
 Kendi Türkçe modelinizi [eğitin](training/README.tr.md): PyTorch ile eğitip bu çalışma ortamı için akustik model ve dil
 modeli dışa aktarın.
 
+[![Colab'da aç](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/adilhtepe/balbal/blob/miskal-turkce/miskal/notebooks/miskal_tr_colab.ipynb) Google Colab'da sıfırdan Türkçe model eğitimi.
+
 ## Modeller
 
 | Model | Boyut | Dil modeli | Komut |

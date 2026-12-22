@@ -3,6 +3,7 @@
 import argparse
 import json
 import random
+import time
 from pathlib import Path
 
 import sentencepiece as spm
@@ -67,6 +68,10 @@ def main():
     parser.add_argument("--lr", type=float, default=0.002)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument("--resume", action="store_true", help="çıktı klasöründeki checkpoint'ten devam et")
+    parser.add_argument("--save-every", type=int, default=1000, help="bu kadar adımda bir checkpoint (0: yalnızca epoch sonu)")
+    parser.add_argument("--workers", type=int, default=0, help="ses okuyan DataLoader işçileri")
+    parser.add_argument("--log-every", type=int, default=100)
     args = parser.parse_args()
     if args.epochs < 1 or args.batch_size < 1 or args.lr <= 0:
         parser.error("epochs, batch size ve learning rate pozitif olmalı")
@@ -110,14 +115,52 @@ def main():
         rows = [json.loads(line) for line in f if line.strip()]
     if not rows:
         parser.error("manifest boş")
-    loader = DataLoader(rows, batch_size=args.batch_size, shuffle=True, collate_fn=collate)
+    batches_per_epoch = (len(rows) + args.batch_size - 1) // args.batch_size
+
+    def epoch_batches(epoch):
+        """Her epoch için tohumdan belirlenen sıra (devam ederken aynı sıra yeniden kurulur). `duration` alanı varsa
+        benzer süreler aynı yığına düşer: dolgu ve RNN-T belleği azalır."""
+        order = list(range(len(rows)))
+        random.Random(args.seed * 1000 + epoch).shuffle(order)
+        if "duration" in rows[0]:
+            window = args.batch_size * 50
+            order = [i for a in range(0, len(order), window)
+                     for i in sorted(order[a:a + window], key=lambda i: rows[i]["duration"])]
+        groups = [order[a:a + args.batch_size] for a in range(0, len(order), args.batch_size)]
+        random.Random(args.seed * 1000 + epoch + 1).shuffle(groups)
+        return groups
+
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.9, 0.98), weight_decay=0.05)
-    total = len(loader) * args.epochs
+    total = batches_per_epoch * args.epochs
     warmup = min(3000, total // 10)
     decay = int(total * 0.75)
     args.output.mkdir(parents=True, exist_ok=True)
+    name = "lm.pt" if args.lm else "acoustic.pt"
     step = 0
-    for epoch in range(args.epochs):
+    if args.resume and (args.output / name).is_file():
+        ck = torch.load(args.output / name, map_location="cpu", weights_only=False)
+        model.load_state_dict(ck["model"])
+        if "optimizer" in ck:
+            opt.load_state_dict(ck["optimizer"])
+        step = ck["step"]
+        if "rng" in ck:
+            rng.setstate(ck["rng"])
+        print(f"devam: {args.output / name}, adım {step}/{total}")
+    elif args.resume:
+        print(f"devam edilecek checkpoint yok ({args.output / name}), baştan başlanıyor")
+
+    def save():
+        state = {"config": settings, "model": model.state_dict(), "step": step, "optimizer": opt.state_dict(),
+                 "rng": rng.getstate()}
+        tmp = args.output / (name + ".tmp")
+        torch.save(state, tmp)
+        tmp.replace(args.output / name)  # yarıda kesilen kayıt eski checkpoint'i bozmaz
+
+    started, seen = time.time(), 0
+    for epoch in range(step // batches_per_epoch, args.epochs):
+        groups = epoch_batches(epoch)[step - epoch * batches_per_epoch:]
+        loader = DataLoader(groups, batch_size=None, shuffle=False, num_workers=args.workers,
+                            collate_fn=lambda g: collate([rows[i] for i in g]), persistent_workers=False)
         for batch in loader:
             scale = min(1.0, (step + 1) / max(1, warmup), (total - step) / (total - decay))
             opt.param_groups[0]["lr"] = args.lr * scale
@@ -131,10 +174,15 @@ def main():
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)
             opt.step()
             step += 1
-            if step == 1 or step % 100 == 0 or step == total:
-                print(f"epoch={epoch + 1} step={step}/{total} loss={loss.item():.4f}")
-        name = "lm.pt" if args.lm else "acoustic.pt"
-        torch.save({"config": settings, "model": model.state_dict(), "step": step}, args.output / name)
+            seen += 1
+            if step == 1 or step % args.log_every == 0 or step == total:
+                rate = seen / (time.time() - started)
+                left = (total - step) / rate / 3600 if rate else 0
+                print(f"epoch={epoch + 1} step={step}/{total} loss={loss.item():.4f} lr={opt.param_groups[0]['lr']:.2e} "
+                      f"{rate:.2f} adım/s, kalan ~{left:.1f} sa", flush=True)
+            if args.save_every and step % args.save_every == 0:
+                save()
+        save()
     if args.lm:
         blob, _ = model.export_tlm_bytes()
         (args.output / "model.tlm").write_bytes(tlm1_to_tlm2(blob))

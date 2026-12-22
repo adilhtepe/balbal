@@ -2,6 +2,14 @@
 
 [English](README.md) · **Türkçe**
 
+## Google Colab ile hızlı yol
+
+[![Colab'da aç](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/adilhtepe/balbal/blob/miskal-turkce/miskal/notebooks/miskal_tr_colab.ipynb)
+
+[`notebooks/miskal_tr_colab.ipynb`](../notebooks/miskal_tr_colab.ipynb) aşağıdaki adımların hepsini GPU'da sırayla yapar:
+FLEURS + Common Voice indirme ve hazırlama, tokenizer, sıfırdan eğitim (Drive'a checkpoint, oturum kopunca devam),
+değerlendirme ve `.lct2` dışa aktarma.
+
 Komutları Miskal `Cargo.toml` dosyasının bulunduğu klasörden çalıştırın (Balbal içinde önce `cd miskal`). Python 3.12 ve
 birbiriyle uyumlu PyTorch ile torchaudio kullanın. Eğitici tek cihazda çalışır, varsa CUDA'yı seçer; `--device cpu` ile
 değiştirilebilir. Varsayılan dil Türkçedir (`--lang tr`); İngilizce için `--lang en` verin.
@@ -13,6 +21,10 @@ python -m pip install -r training/requirements.txt
 ```
 
 ## 1. Manifest hazırlayın
+
+Açık veriyle hazır yol: `python -m training.prepare_tr veri/ --fleurs --cv cv-corpus-XX-tr.tar.gz` FLEURS'u indirir, verdiğiniz
+Common Voice arşivini açar, sesleri 16 kHz monoya çevirir ve `train.jsonl`, `dev.jsonl`, `test_*.jsonl` yazar. Common Voice'ta
+`validated` kümesi kullanılır, dev/test'teki konuşmacılar ve cümleler eğitimden çıkarılır. Kendi verinizi kullanacaksanız:
 
 Satır başına bir kayıt içeren UTF-8 JSON Lines dosyası. Göreli yollar manifestin bulunduğu klasöre göre çözülür.
 Mono 16 kHz ses kullanın. Kayıtları kısa tutun ve benzer süreleri bir arada toplayın (dolgu ve RNN-T belleği azalır).
@@ -61,7 +73,8 @@ Her model için iki sentetik kayıtla bir optimizer adımı atar, iki modeli ge�
 ## 4. Eğitim ve dışa aktarma
 
 ```bash
-python -m training.train train.jsonl tr.model runs/tr --epochs 10 --batch-size 4
+python -m training.train train.jsonl tr.model runs/tr --epochs 150 --batch-size 32 --workers 8 --resume
+python -m training.eval_wer dev.jsonl --ckpt runs/tr/acoustic.pt --tokenizer tr.model     # ara ölçüm (PyTorch)
 python -m training.export_v2 --ckpt runs/tr/acoustic.pt --out runs/tr/model.lct2 --pack3 --check
 lct transcribe runs/tr/model.lct2 tr.model konusma.wav --preset tr
 
@@ -69,6 +82,9 @@ lct transcribe runs/tr/model.lct2 tr.model konusma.wav --preset tr
 python -m training.train metin.jsonl tr.model runs/tr --lm --epochs 10
 lct transcribe runs/tr/model.lct2 tr.model konusma.wav --preset tr --lm runs/tr/model.tlm
 ```
+
+`--resume` çıktı klasöründeki checkpoint'ten (model, optimizer, adım) devam eder; `--save-every N` her N adımda
+checkpoint yazar. `--epochs` değerini eğitim başladıktan sonra değiştirmeyin: öğrenme hızı çizelgesi toplam adıma göre kurulur.
 
 Akustik eğitici, paylaşımlı Conformer çekirdeğinden iki ile sekiz arası geçiş örnekler. RNN-T kaybını son geçişteki, daha
 önceki bir geçişteki ve geri besleme izdüşümündeki CTC kayıplarıyla birleştirir. Karışık bit nicemleme üçlü (ternary) ve
