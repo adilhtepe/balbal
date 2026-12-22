@@ -1,4 +1,4 @@
-"""Single-device training for Miskal English and its optional language model."""
+"""Miskal (Türkçe veya İngilizce) ve isteğe bağlı dil modeli için tek cihazlı eğitim."""
 
 import argparse
 import json
@@ -14,6 +14,7 @@ from torch.utils.data import DataLoader
 from .lm import TernaryTransformerConfig, TernaryTransformerLM
 from .model import LoopCTC, LoopCTCConfig, ctc_loss
 from .pack3 import tlm1_to_tlm2
+from .tr_text import normalize as normalize_tr
 
 
 def acoustic_loss(model, batch, rng, device):
@@ -58,7 +59,9 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("tokenizer")
     parser.add_argument("output", type=Path)
-    parser.add_argument("--lm", action="store_true")
+    parser.add_argument("--lm", action="store_true", help="akustik model yerine dil modelini eğit")
+    parser.add_argument("--lang", choices=("tr", "en"), default="tr", help="dil (varsayılan: tr)")
+    parser.add_argument("--no-normalize", action="store_true", help="metinler zaten normalleştirilmiş (tr)")
     parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--lr", type=float, default=0.002)
@@ -66,14 +69,14 @@ def main():
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
     if args.epochs < 1 or args.batch_size < 1 or args.lr <= 0:
-        parser.error("epochs, batch size and learning rate must be positive")
+        parser.error("epochs, batch size ve learning rate pozitif olmalı")
     rng = random.Random(args.seed)
     torch.manual_seed(args.seed)
     tokenizer = spm.SentencePieceProcessor(model_file=args.tokenizer)
-    config = Path(__file__).with_name("lm-en.json" if args.lm else "miskal-en.json")
+    config = Path(__file__).with_name(f"lm-{args.lang}.json" if args.lm else f"miskal-{args.lang}.json")
     settings = json.loads(config.read_text(encoding="utf-8"))
     if len(tokenizer) != settings["vocab_size"]:
-        parser.error("expected a 1024-piece SentencePiece model")
+        parser.error(f"{settings['vocab_size']} parçalı bir SentencePiece modeli bekleniyordu, {len(tokenizer)} geldi")
     if args.lm:
         model = TernaryTransformerLM(TernaryTransformerConfig.from_dict(settings))
         model.set_qat(init_alpha=True)
@@ -84,18 +87,21 @@ def main():
     def collate(rows):
         batch = []
         for row in rows:
-            ids = tokenizer.encode(row["text"])
+            text = row["text"]
+            if args.lang == "tr" and not args.no_normalize:
+                text = normalize_tr(text)
+            ids = tokenizer.encode(text)
             if not ids:
-                raise ValueError("empty transcript")
+                raise ValueError(f"boş transkript: {row['text']!r}")
             wave = None
             if args.lm:
                 if len(ids) + 1 > model.cfg.max_seq_len:
-                    raise ValueError("split text into chunks of at most 255 pieces")
+                    raise ValueError("metni en fazla 255 parçalık bölümlere ayırın")
             else:
                 path = args.manifest.parent / row["audio"]
                 samples, rate = sf.read(path, dtype="float32")
                 if rate != 16000 or samples.ndim != 1 or len(samples) < 512:
-                    raise ValueError(f"{path}: expected mono 16 kHz audio of at least 512 samples")
+                    raise ValueError(f"{path}: en az 512 örnekli mono 16 kHz ses bekleniyordu")
                 wave = torch.from_numpy(samples)
             batch.append((wave, ids))
         return batch
@@ -103,7 +109,7 @@ def main():
     with args.manifest.open(encoding="utf8") as f:
         rows = [json.loads(line) for line in f if line.strip()]
     if not rows:
-        parser.error("empty manifest")
+        parser.error("manifest boş")
     loader = DataLoader(rows, batch_size=args.batch_size, shuffle=True, collate_fn=collate)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.9, 0.98), weight_decay=0.05)
     total = len(loader) * args.epochs

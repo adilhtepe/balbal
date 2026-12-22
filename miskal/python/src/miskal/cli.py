@@ -3,6 +3,7 @@
     miskal run speech.wav                        # text (also: miskal speech.wav)
     miskal run -m miskal-en-lm a.wav b.mp3       # with the language model; MP3 / M4A / video need FFmpeg
     miskal run --json -o out/ recordings/        # one JSON file per audio file in a folder
+    miskal run -m miskal-tr --model-dir modeller/ konusma.wav   # Türkçe (yerel model dosyalarıyla)
     miskal download                              # fetch the model files now
 """
 import argparse
@@ -70,7 +71,7 @@ def parser():
     live.add_argument('--provider', metavar='cpu|cuda[:N]', help='encoder device (CUDA requires Linux)')
     for s in (r, d, live):
         s.add_argument('--model', '-m', choices=tuple(hub.MODELS), default=hub.DEFAULT_MODEL,
-                       help=f'miskal-en (5.9 MB) or miskal-en-lm (7.7 MB, more accurate); default {hub.DEFAULT_MODEL}')
+                       help=f'miskal-en, miskal-en-lm, miskal-tr, miskal-tr-lm (Türkçe: --model-dir gerekir); default {hub.DEFAULT_MODEL}')
     sub.add_parser('models', help='list the models and the engine version')
     e = sub.add_parser('pics-encode', help='split a model file into PNG pictures')
     e.add_argument('model'); e.add_argument('-n', type=int, default=3); e.add_argument('-o', default='.')
@@ -98,7 +99,8 @@ def main(argv=None):
         if args.command == 'download':
             print(hub.download(args.model))
         elif args.command == 'models':
-            for name, spec in hub.MODELS.items(): print(f'{name}\tEnglish, {spec["size"]}')
+            for name, spec in hub.MODELS.items(): print(f'{name}\t{"Türkçe" if name.startswith("miskal-tr") else "English"}, {spec["size"]}'
+                                                + ('  (yerel: --model-dir)' if spec.get('local') else ''))
             print(f'engine {engine_version()}')
         elif args.command == 'pics-encode':
             print(*pics.encode(args.model, args.n, args.o), sep='\n')

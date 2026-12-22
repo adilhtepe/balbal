@@ -1,5 +1,7 @@
 # miskal
 
+**English** · [Türkçe](README.tr.md)
+
 CPU runtime for **miskal**, a family of tiny speech recognition models (Turkish and English, 6 to 8 MB). Written in Rust:
 WAV in, text out, with no Python, PyTorch or ONNX at runtime. One 1.6 MB binary, one `.lct2` model file (plus a `.tlm`
 language model for miskal-en-lm) and the SentencePiece `.model`.

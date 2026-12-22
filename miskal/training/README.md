@@ -1,5 +1,7 @@
 # Train Miskal English
 
+**English** · [Türkçe](README.tr.md) (Turkish training: `--lang tr`, the default)
+
 Run these commands from the directory containing the Miskal Cargo.toml. In Balbal, run
 `cd miskal` first. Use Python 3.12 and matching PyTorch and torchaudio builds.
 The trainer runs on one device and selects CUDA when available. Pass `--device cpu` to override it.

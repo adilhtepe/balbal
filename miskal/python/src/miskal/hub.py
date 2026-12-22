@@ -20,6 +20,11 @@ MODELS = {
                       options=dict(preset='tr', blank_bias=-0.5, ctc_weight=0.5)),
     'miskal-en-lm': dict(model='miskal-en.lct2', tokenizer='spm-en-1024-v1.model', lm='miskal-en-lm.tlm', size='7.7 MB', threads=1,
                          options=dict(preset='en')),
+    # Türkçe modeller: bu depoda indirme adresi ve SHA-256 yok; dosyaları --model-dir / model_dir= ile yerelden verin.
+    'miskal-tr': dict(model='miskal-tr.lct2', tokenizer='spm-tren-2048-v1.model', lm=None, size='5.9 MB', threads=3,
+                      options=dict(preset='tr'), local=True),
+    'miskal-tr-lm': dict(model='miskal-tr-lm.lct2', tokenizer='spm-tren-2048-v1.model', lm=None, size='7.7 MB', threads=3,
+                         options=dict(preset='tr'), local=True),
 }
 DEFAULT_MODEL = 'miskal-en'
 
@@ -56,6 +61,9 @@ def fetch(name, target):
 
 def download(model=DEFAULT_MODEL, cache_dir=None, quiet=False):
     """Local folder with the model's files; missing or damaged ones are downloaded."""
+    if MODELS[model].get('local') if model in MODELS else False:
+        raise FileNotFoundError(f'{model}: indirilemez; dosyaları ({", ".join(files(model))}) bir klasöre koyup '
+                                f'--model-dir / model_dir= ile verin')
     folder = cache_root(cache_dir) / REVISION
     missing = [f for f in files(model) if not (folder / f).is_file() or sha256(folder / f) != SHA256[f]]
     if missing and not quiet:
